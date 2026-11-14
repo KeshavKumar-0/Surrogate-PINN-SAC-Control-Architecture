@@ -23,15 +23,24 @@ def compute_odes(state, action, feed_conditions):
     k_fwd = A_FWD * torch.exp(-E_FWD / (R_GAS * T_K))
     k_rev = A_REV * torch.exp(-E_REV / (R_GAS * T_K))
     p_nh3 = calc_p_nh3(T, P, c_u)
+    # Net biuret reaction 2 Urea <=> Biuret + NH3.
+    # r_B is the net urea consumption rate (kg urea per kg holdup per unit time).
     r_B = k_fwd * c_u ** 2 - k_rev * c_b * p_nh3
+    # Mass-basis stoichiometry: 2 * M_urea = M_biuret + M_NH3 (120.12 = 103.08 + 17.03 g/mol).
+    nu_biuret = MOLAR_MASS_BIURET / (2.0 * MOLAR_MASS_UREA)
+    nu_nh3 = 1.0 - nu_biuret  # = M_NH3 / (2 M_urea); written this way so mass closes exactly
     P_sat_w = torch.exp(11.9 - 3985.0 / (T_K - 39.0))
     evap_driving_force = torch.relu(P_sat_w - P)
     m_vap = 0.05 * M * c_w * evap_driving_force
-    F_out = F_in - m_vap
-    dM_dt = F_in - F_out - m_vap
+    # NH3 released by the forward reaction leaves with the vapour
+    # (negative when the reverse reaction dominates and NH3 is absorbed).
+    m_nh3 = nu_nh3 * r_B * M
+    # Level control: liquid outflow adjusts so the holdup M stays constant.
+    F_out = F_in - m_vap - m_nh3
+    dM_dt = F_in - F_out - m_vap - m_nh3
     dc_u_dt = (F_in * c_u_in - F_out * c_u - r_B * M - c_u * dM_dt) / M
     dc_w_dt = (F_in * c_w_in - F_out * c_w - m_vap - c_w * dM_dt) / M
-    dc_b_dt = (-F_out * c_b + r_B * M - c_b * dM_dt) / M
+    dc_b_dt = (-F_out * c_b + nu_biuret * r_B * M - c_b * dM_dt) / M
     Cp_mix = calc_mixture_cp(c_u, c_w, c_b)
     Cp_in = calc_mixture_cp(c_u_in, c_w_in, torch.zeros_like(c_u_in))
     H_in = F_in * Cp_in * T_in
